@@ -1,0 +1,210 @@
+openapi: 3.0.3
+info:
+  title: IoT Anomaly Detection API
+  version: 1.0.0
+  description: >-
+    Вариант 2. Принимает измерения вибрации от зарегистрированных датчиков,
+    возвращает результат анализа и при необходимости ставит тревогу в очередь.
+    Вместо входного текста из общего шаблона используется числовое измерение.
+paths:
+  /measurements:
+    post:
+      summary: Принять и проанализировать показание датчика
+      operationId: processMeasurement
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeasurementRequest'
+            example:
+              sensor_id: sensor_001
+              timestamp: '2026-12-07T12:00:00Z'
+              value: 3.7
+      responses:
+        '200':
+          description: >-
+            Измерение обработано, результат и состояние записаны устойчиво.
+            При аномалии тревога поставлена в очередь; подтверждение доставки
+            инженеру может поступить позднее.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeasurementResponse'
+              examples:
+                normal:
+                  summary: Нормальное показание
+                  value:
+                    measurement_id: m-001
+                    sensor_id: sensor_001
+                    timestamp: '2026-12-07T12:00:00Z'
+                    value: 3.7
+                    status: normal
+                    threshold: 2.5
+                    deviation: 0.7
+                    deviation_status: available
+                    alert_id: null
+                    delivery_status: null
+                anomaly:
+                  summary: Аномальное показание
+                  value:
+                    measurement_id: m-002
+                    sensor_id: sensor_001
+                    timestamp: '2026-12-07T12:00:01Z'
+                    value: 7.1
+                    status: anomaly
+                    threshold: 2.5
+                    deviation: 4.1
+                    deviation_status: available
+                    alert_id: a-002
+                    delivery_status: pending
+                warming_up:
+                  summary: Недостаточно исторических данных
+                  value:
+                    measurement_id: m-003
+                    sensor_id: sensor_002
+                    timestamp: '2026-12-07T12:00:01Z'
+                    value: 3.7
+                    status: warming_up
+                    threshold: 2.5
+                    deviation: null
+                    deviation_status: warming_up
+                    alert_id: null
+                    delivery_status: null
+                zero_variance:
+                  summary: Аномалия при нулевой дисперсии
+                  value:
+                    measurement_id: m-004
+                    sensor_id: sensor_003
+                    timestamp: '2026-12-07T12:00:01Z'
+                    value: 3.0
+                    status: anomaly
+                    threshold: 2.5
+                    deviation: null
+                    deviation_status: zero_variance
+                    alert_id: a-004
+                    delivery_status: pending
+        '400':
+          description: Некорректный JSON, обязательные поля отсутствуют или неизвестен ID датчика. История не изменяется.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: INVALID_MEASUREMENT
+                message: Некорректное показание датчика
+        '500':
+          description: Внутренний сбой при обработке или записи результата.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: INTERNAL_ERROR
+                message: Не удалось обработать измерение
+  /metrics:
+    get:
+      summary: Получить метрики API Service
+      description: Служебный эндпоинт для внешней системы мониторинга.
+      operationId: getMetrics
+      responses:
+        '200':
+          description: Счётчики и показатели работы сервиса.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: 'measurements_processed_total 42'
+        '500':
+          description: Внутренняя ошибка получения метрик.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: INTERNAL_ERROR
+                message: Не удалось получить метрики
+components:
+  schemas:
+    MeasurementRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - sensor_id
+        - timestamp
+        - value
+      properties:
+        sensor_id:
+          type: string
+          minLength: 1
+          description: ID из реестра датчиков; сервер проверяет наличие ID в реестре. Максимальная длина отдельно не установлена в ПР-2.
+        timestamp:
+          type: string
+          format: date-time
+          description: Время измерения с указанием часового пояса.
+        value:
+          type: number
+          format: double
+          description: Конечное числовое значение вибрации; NaN и бесконечность недопустимы.
+    MeasurementResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - measurement_id
+        - sensor_id
+        - timestamp
+        - value
+        - status
+        - threshold
+        - deviation
+        - deviation_status
+        - alert_id
+        - delivery_status
+      properties:
+        measurement_id:
+          type: string
+          description: Уникальный ID принятого измерения, назначенный сервисом.
+        sensor_id:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        value:
+          type: number
+          format: double
+        status:
+          type: string
+          enum: [normal, anomaly, warming_up]
+        threshold:
+          type: number
+          format: double
+          minimum: 0
+          exclusiveMinimum: true
+          description: Действующий коэффициент k из конфигурации.
+        deviation:
+          type: number
+          format: double
+          minimum: 0
+          nullable: true
+          description: Абсолютное нормированное отклонение; null при прогреве или нулевой дисперсии.
+        deviation_status:
+          type: string
+          enum: [available, zero_variance, warming_up]
+        alert_id:
+          type: string
+          nullable: true
+          description: ID тревоги при аномалии; иначе null.
+        delivery_status:
+          type: string
+          nullable: true
+          enum: [pending, confirmed, null]
+          description: Статус доставки тревоги; null, если тревога не создана.
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string

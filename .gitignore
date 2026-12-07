@@ -1,0 +1,12 @@
+/build/
+/cmake-build-*/
+/CMakeUserPresets.json
+__pycache__/
+*.pyc
+*.o
+*.log
+*.jsonl
+.env
+.env.*
+.idea/
+.vscode/
